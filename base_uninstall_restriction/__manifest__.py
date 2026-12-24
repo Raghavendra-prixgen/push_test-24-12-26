@@ -10,7 +10,7 @@
     'author': 'Prixgen Tech Solutions Pvt. Ltd.',
     'website': 'https://www.prixgen.com',
     'company': 'Prixgen Tech Solutions Pvt. Ltd.',
-    'category': 'Technical Settings',
+    'category': 'Technical Settings',     
     'depends': ['base','mail'],
     'data': [
         'security/ir.model.access.csv',

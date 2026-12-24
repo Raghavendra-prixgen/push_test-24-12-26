@@ -1,0 +1,166 @@
+name: Sync changes to latest non-main prod branch
+
+on:
+  push:
+    # Change or add branches here if your development repo uses a different branch (e.g., dev, develop)
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      base_ref:
+        description: "Optional base commit/ref to diff from (defaults to HEAD~1)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-to-prod
+  cancel-in-progress: false
+
+env:
+  PROD_REPO: Raghavendra-prixgen/raghutest-24-12-26
+
+jobs:
+  sync-changes:
+    name: Apply dev changes to latest non-main prod branch
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Verify production repo secret is configured
+        env:
+          PROD_REPO_TOKEN: ${{ secrets.PROD_REPO_TOKEN }}
+        run: |
+          if [ -z "$PROD_REPO_TOKEN" ]; then
+            echo "::error::Missing repository secret PROD_REPO_TOKEN. Add a GitHub PAT with write access to ${PROD_REPO}."
+            exit 1
+          fi
+
+      - name: Checkout development repository
+        uses: actions/checkout@v4
+        with:
+          path: dev
+          fetch-depth: 0
+
+      - name: Checkout production repository
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.PROD_REPO }}
+          token: ${{ secrets.PROD_REPO_TOKEN }}
+          path: prod
+          fetch-depth: 0
+
+      - name: Generate patch of changes from development push
+        id: patch
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+          INPUT_BASE_REF: ${{ inputs.base_ref }}
+        run: |
+          set -euo pipefail
+
+          EMPTY_TREE="$(git -C dev hash-object -t tree /dev/null)"
+          ZERO_SHA="0000000000000000000000000000000000000000"
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_BASE_REF" ]; then
+            BASE_SHA="$(git -C dev rev-parse "$INPUT_BASE_REF")"
+          elif [ "$EVENT_NAME" = "push" ] \
+            && [ -n "$BEFORE_SHA" ] \
+            && [ "$BEFORE_SHA" != "$ZERO_SHA" ] \
+            && git -C dev cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+            BASE_SHA="$BEFORE_SHA"
+          elif git -C dev rev-parse --verify "${HEAD_SHA}~1" >/dev/null 2>&1; then
+            BASE_SHA="$(git -C dev rev-parse "${HEAD_SHA}~1")"
+          else
+            BASE_SHA="$EMPTY_TREE"
+          fi
+
+          PATCH_FILE="${RUNNER_TEMP}/dev-changes.patch"
+          git -C dev diff \
+            --binary \
+            --full-index \
+            --find-renames \
+            "$BASE_SHA" \
+            "$HEAD_SHA" \
+            -- . ':!.github/workflows' > "$PATCH_FILE"
+
+          echo "Diff range: ${BASE_SHA}..${HEAD_SHA}"
+          if [ ! -s "$PATCH_FILE" ]; then
+            echo "has_changes=false" >> "$GITHUB_OUTPUT"
+            echo "No file changes to sync (excluding .github/workflows)."
+          else
+            echo "has_changes=true" >> "$GITHUB_OUTPUT"
+            echo "patch_file=${PATCH_FILE}" >> "$GITHUB_OUTPUT"
+            echo "Changed files:"
+            git -C dev diff --name-status --find-renames "$BASE_SHA" "$HEAD_SHA" -- . ':!.github/workflows'
+          fi
+
+      - name: Find latest non-main branch in production repo
+        if: steps.patch.outputs.has_changes == 'true'
+        id: target
+        run: |
+          set -euo pipefail
+
+          # Fetch all remote branch refs (actions/checkout only fetches the default branch ref by default)
+          git -C prod fetch --prune origin '+refs/heads/*:refs/remotes/origin/*'
+
+          # Primary sort: newest committer date first; tie-breaker: highest version-sorted branch name (e.g., stage2 > stage1)
+          TARGET_BRANCH="$(git -C prod for-each-ref \
+            --sort=-v:refname \
+            --sort=-committerdate \
+            --format='%(refname:strip=3)' \
+            refs/remotes/origin/ \
+            | grep -Ev '^(HEAD|main)$' \
+            | head -n 1 || true)"
+
+          if [ -z "$TARGET_BRANCH" ]; then
+            echo "::error::No non-main branch found in ${PROD_REPO}. Refusing to push to main."
+            exit 1
+          fi
+
+          echo "Selected target branch: ${TARGET_BRANCH}"
+          echo "branch=${TARGET_BRANCH}" >> "$GITHUB_OUTPUT"
+
+      - name: Apply patch and push to target branch
+        if: steps.patch.outputs.has_changes == 'true'
+        env:
+          TARGET_BRANCH: ${{ steps.target.outputs.branch }}
+          PATCH_FILE: ${{ steps.patch.outputs.patch_file }}
+          HEAD_SHA: ${{ github.sha }}
+          DEV_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+
+          git -C prod checkout -B "$TARGET_BRANCH" "origin/${TARGET_BRANCH}"
+
+          if ! git -C prod apply --check --whitespace=nowarn "$PATCH_FILE"; then
+            echo "::error::Patch does not apply cleanly to ${PROD_REPO}@${TARGET_BRANCH}. Because dev and prod histories differ, resolve the conflict manually and re-sync."
+            exit 1
+          fi
+
+          git -C prod apply --index --whitespace=nowarn "$PATCH_FILE"
+
+          if git -C prod diff --cached --quiet; then
+            echo "No staged changes after applying patch. Nothing to push."
+            exit 0
+          fi
+
+          AUTHOR_NAME="$(git -C dev log -1 --pretty=%an "$HEAD_SHA")"
+          AUTHOR_EMAIL="$(git -C dev log -1 --pretty=%ae "$HEAD_SHA")"
+          COMMIT_MSG="$(git -C dev log -1 --pretty=%B "$HEAD_SHA")"
+
+          if [ -z "$AUTHOR_NAME" ]; then AUTHOR_NAME="github-actions[bot]"; fi
+          if [ -z "$AUTHOR_EMAIL" ]; then AUTHOR_EMAIL="41898282+github-actions[bot]@users.noreply.github.com"; fi
+
+          git -C prod config user.name "github-actions[bot]"
+          git -C prod config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git -C prod commit \
+            --author="${AUTHOR_NAME} <${AUTHOR_EMAIL}>" \
+            -m "$COMMIT_MSG" \
+            -m "Synced changes from ${DEV_REPO}@${HEAD_SHA}"
+
+          git -C prod push origin "HEAD:refs/heads/${TARGET_BRANCH}"
+          echo "Successfully pushed changes to ${PROD_REPO} (${TARGET_BRANCH})."

@@ -51,8 +51,8 @@ jobs:
           path: prod
           fetch-depth: 0
 
-      - name: Generate patch of changes from development push
-        id: patch
+      - name: Detect changed files from development push
+        id: changes
         env:
           EVENT_NAME: ${{ github.event_name }}
           BEFORE_SHA: ${{ github.event.before }}
@@ -77,28 +77,22 @@ jobs:
             BASE_SHA="$EMPTY_TREE"
           fi
 
-          PATCH_FILE="${RUNNER_TEMP}/dev-changes.patch"
-          git -C dev diff \
-            --binary \
-            --full-index \
-            --find-renames \
-            "$BASE_SHA" \
-            "$HEAD_SHA" \
-            -- . ':!.github/workflows' > "$PATCH_FILE"
-
           echo "Diff range: ${BASE_SHA}..${HEAD_SHA}"
-          if [ ! -s "$PATCH_FILE" ]; then
+          CHANGED_LIST="$(git -C dev diff --name-status --no-renames "$BASE_SHA" "$HEAD_SHA" -- . ':!.github/workflows')"
+
+          if [ -z "$CHANGED_LIST" ]; then
             echo "has_changes=false" >> "$GITHUB_OUTPUT"
             echo "No file changes to sync (excluding .github/workflows)."
           else
             echo "has_changes=true" >> "$GITHUB_OUTPUT"
-            echo "patch_file=${PATCH_FILE}" >> "$GITHUB_OUTPUT"
+            echo "base_sha=${BASE_SHA}" >> "$GITHUB_OUTPUT"
+            echo "head_sha=${HEAD_SHA}" >> "$GITHUB_OUTPUT"
             echo "Changed files:"
-            git -C dev diff --name-status --find-renames "$BASE_SHA" "$HEAD_SHA" -- . ':!.github/workflows'
+            echo "$CHANGED_LIST"
           fi
 
       - name: Find latest non-main branch in production repo
-        if: steps.patch.outputs.has_changes == 'true'
+        if: steps.changes.outputs.has_changes == 'true'
         id: target
         run: |
           set -euo pipefail
@@ -106,10 +100,10 @@ jobs:
           # Fetch all remote branch refs (actions/checkout only fetches the default branch ref by default)
           git -C prod fetch --prune origin '+refs/heads/*:refs/remotes/origin/*'
 
-          # Primary sort: newest committer date first; tie-breaker: highest version-sorted branch name (e.g., stage2 > stage1)
+          # Primary sort: highest version-sorted branch name (e.g., stage4 > stage3 > stage1); tie-breaker: newest committer date
           TARGET_BRANCH="$(git -C prod for-each-ref \
-            --sort=-v:refname \
             --sort=-committerdate \
+            --sort=-v:refname \
             --format='%(refname:strip=3)' \
             refs/remotes/origin/ \
             | grep -Ev '^(HEAD|main)$' \
@@ -123,27 +117,39 @@ jobs:
           echo "Selected target branch: ${TARGET_BRANCH}"
           echo "branch=${TARGET_BRANCH}" >> "$GITHUB_OUTPUT"
 
-      - name: Apply patch and push to target branch
-        if: steps.patch.outputs.has_changes == 'true'
+      - name: Sync changed files and push to target branch
+        if: steps.changes.outputs.has_changes == 'true'
         env:
           TARGET_BRANCH: ${{ steps.target.outputs.branch }}
-          PATCH_FILE: ${{ steps.patch.outputs.patch_file }}
-          HEAD_SHA: ${{ github.sha }}
+          BASE_SHA: ${{ steps.changes.outputs.base_sha }}
+          HEAD_SHA: ${{ steps.changes.outputs.head_sha }}
           DEV_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
 
           git -C prod checkout -B "$TARGET_BRANCH" "origin/${TARGET_BRANCH}"
 
-          if ! git -C prod apply --check --whitespace=nowarn "$PATCH_FILE"; then
-            echo "::error::Patch does not apply cleanly to ${PROD_REPO}@${TARGET_BRANCH}. Because dev and prod histories differ, resolve the conflict manually and re-sync."
-            exit 1
-          fi
-
-          git -C prod apply --index --whitespace=nowarn "$PATCH_FILE"
+          while IFS= read -r -d '' status && IFS= read -r -d '' filepath; do
+            case "$status" in
+              D)
+                echo "Deleting ${filepath}"
+                git -C prod rm -f --ignore-unmatch -- "$filepath"
+                ;;
+              A|M|T)
+                echo "Syncing (${status}) ${filepath}"
+                mkdir -p "prod/$(dirname "$filepath")"
+                rm -rf "prod/${filepath}"
+                cp -a "dev/${filepath}" "prod/${filepath}"
+                git -C prod add -A -- "$filepath"
+                ;;
+              *)
+                echo "::warning::Skipping unsupported diff status '${status}' for ${filepath}"
+                ;;
+            esac
+          done < <(git -C dev diff --name-status -z --no-renames "$BASE_SHA" "$HEAD_SHA" -- . ':!.github/workflows')
 
           if git -C prod diff --cached --quiet; then
-            echo "No staged changes after applying patch. Nothing to push."
+            echo "No staged changes after syncing files. Nothing to push."
             exit 0
           fi
 

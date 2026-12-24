@@ -1,31 +1,38 @@
-name: Sync changes to latest non-main prod branch
+name: Push to latest non-main branch and raise PR to main
 
 on:
   push:
-    # Change or add branches here if your development repo uses a different branch (e.g., dev, develop)
     branches:
       - main
   workflow_dispatch:
     inputs:
+      commit_sha:
+        description: "Optional commit SHA (or ref) in dev repo (defaults to latest commit)"
+        required: false
+        type: string
       base_ref:
-        description: "Optional base commit/ref to diff from (defaults to HEAD~1)"
+        description: "Optional base commit/ref to diff from (defaults to <commit_sha>~1)"
+        required: false
+        type: string
+      pr_title:
+        description: "Optional PR title (defaults to the commit subject line)"
         required: false
         type: string
 
 permissions:
   contents: read
 
-concurrency:
-  group: sync-to-prod
-  cancel-in-progress: false
-
 env:
   PROD_REPO: Raghavendra-prixgen/raghutest-24-12-26
+  PROD_BASE_BRANCH: main
 
 jobs:
-  sync-changes:
-    name: Apply dev changes to latest non-main prod branch
+  push-to-latest-branch:
+    name: Push changes to latest non-main branch
     runs-on: ubuntu-latest
+    concurrency:
+      group: sync-latest-non-main
+      cancel-in-progress: false
 
     steps:
       - name: Verify production repo secret is configured
@@ -33,7 +40,7 @@ jobs:
           PROD_REPO_TOKEN: ${{ secrets.PROD_REPO_TOKEN }}
         run: |
           if [ -z "$PROD_REPO_TOKEN" ]; then
-            echo "::error::Missing repository secret PROD_REPO_TOKEN. Add a GitHub PAT with write access to ${PROD_REPO}."
+            echo "::error::Missing repository secret PROD_REPO_TOKEN. Add a GitHub PAT with Contents and Pull requests (Read and write) access to ${PROD_REPO}."
             exit 1
           fi
 
@@ -51,12 +58,13 @@ jobs:
           path: prod
           fetch-depth: 0
 
-      - name: Generate patch of changes from development push
+      - name: Generate patch of dev changes
         id: patch
         env:
           EVENT_NAME: ${{ github.event_name }}
           BEFORE_SHA: ${{ github.event.before }}
-          HEAD_SHA: ${{ github.sha }}
+          HEAD_FALLBACK: ${{ github.sha }}
+          INPUT_COMMIT_SHA: ${{ inputs.commit_sha }}
           INPUT_BASE_REF: ${{ inputs.base_ref }}
         run: |
           set -euo pipefail
@@ -64,8 +72,14 @@ jobs:
           EMPTY_TREE="$(git -C dev hash-object -t tree /dev/null)"
           ZERO_SHA="0000000000000000000000000000000000000000"
 
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_COMMIT_SHA" ]; then
+            HEAD_SHA="$(git -C dev rev-parse "${INPUT_COMMIT_SHA}^{commit}")"
+          else
+            HEAD_SHA="$(git -C dev rev-parse "${HEAD_FALLBACK}^{commit}")"
+          fi
+
           if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_BASE_REF" ]; then
-            BASE_SHA="$(git -C dev rev-parse "$INPUT_BASE_REF")"
+            BASE_SHA="$(git -C dev rev-parse "${INPUT_BASE_REF}^{commit}")"
           elif [ "$EVENT_NAME" = "push" ] \
             && [ -n "$BEFORE_SHA" ] \
             && [ "$BEFORE_SHA" != "$ZERO_SHA" ] \
@@ -89,9 +103,10 @@ jobs:
           echo "Diff range: ${BASE_SHA}..${HEAD_SHA}"
           if [ ! -s "$PATCH_FILE" ]; then
             echo "has_changes=false" >> "$GITHUB_OUTPUT"
-            echo "No file changes to sync (excluding .github/workflows)."
+            echo "No file changes to push (excluding .github/workflows)."
           else
             echo "has_changes=true" >> "$GITHUB_OUTPUT"
+            echo "head_sha=${HEAD_SHA}" >> "$GITHUB_OUTPUT"
             echo "patch_file=${PATCH_FILE}" >> "$GITHUB_OUTPUT"
             echo "Changed files:"
             git -C dev diff --name-status --find-renames "$BASE_SHA" "$HEAD_SHA" -- . ':!.github/workflows'
@@ -103,16 +118,16 @@ jobs:
         run: |
           set -euo pipefail
 
-          # Fetch all remote branch refs (actions/checkout only fetches the default branch ref by default)
           git -C prod fetch --prune origin '+refs/heads/*:refs/remotes/origin/*'
 
-          # Primary sort: newest committer date first; tie-breaker: highest version-sorted branch name (e.g., stage2 > stage1)
+          # Primary sort: newest committer date first; tie-breaker: highest version-sorted name
+          # Excludes HEAD, main, and this workflow's own promote/* PR branches
           TARGET_BRANCH="$(git -C prod for-each-ref \
             --sort=-v:refname \
             --sort=-committerdate \
             --format='%(refname:strip=3)' \
             refs/remotes/origin/ \
-            | grep -Ev '^(HEAD|main)$' \
+            | grep -Ev '^(HEAD|main|promote/.*)$' \
             | head -n 1 || true)"
 
           if [ -z "$TARGET_BRANCH" ]; then
@@ -128,7 +143,7 @@ jobs:
         env:
           TARGET_BRANCH: ${{ steps.target.outputs.branch }}
           PATCH_FILE: ${{ steps.patch.outputs.patch_file }}
-          HEAD_SHA: ${{ github.sha }}
+          HEAD_SHA: ${{ steps.patch.outputs.head_sha }}
           DEV_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
@@ -136,7 +151,7 @@ jobs:
           git -C prod checkout -B "$TARGET_BRANCH" "origin/${TARGET_BRANCH}"
 
           if ! git -C prod apply --check --whitespace=nowarn "$PATCH_FILE"; then
-            echo "::error::Patch does not apply cleanly to ${PROD_REPO}@${TARGET_BRANCH}. Because dev and prod histories differ, resolve the conflict manually and re-sync."
+            echo "::error::Patch does not apply cleanly to ${PROD_REPO}@${TARGET_BRANCH}. Resolve the conflict manually."
             exit 1
           fi
 
@@ -164,3 +179,230 @@ jobs:
 
           git -C prod push origin "HEAD:refs/heads/${TARGET_BRANCH}"
           echo "Successfully pushed changes to ${PROD_REPO} (${TARGET_BRANCH})."
+          echo "### Pushed to latest non-main branch" >> "$GITHUB_STEP_SUMMARY"
+          echo "- \`${PROD_REPO}\` → \`${TARGET_BRANCH}\`" >> "$GITHUB_STEP_SUMMARY"
+
+  raise-pr-to-main:
+    name: Raise PR with same changes to prod main
+    runs-on: ubuntu-latest
+    concurrency:
+      group: pr-to-prod-main
+      cancel-in-progress: false
+
+    steps:
+      - name: Verify production repo secret is configured
+        env:
+          PROD_REPO_TOKEN: ${{ secrets.PROD_REPO_TOKEN }}
+        run: |
+          if [ -z "$PROD_REPO_TOKEN" ]; then
+            echo "::error::Missing repository secret PROD_REPO_TOKEN. Add a GitHub PAT with Contents and Pull requests (Read and write) access to ${PROD_REPO}."
+            exit 1
+          fi
+
+      - name: Checkout development repository
+        uses: actions/checkout@v4
+        with:
+          path: dev
+          fetch-depth: 0
+
+      - name: Checkout production repository main branch
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.PROD_REPO }}
+          ref: ${{ env.PROD_BASE_BRANCH }}
+          token: ${{ secrets.PROD_REPO_TOKEN }}
+          path: prod
+          fetch-depth: 0
+
+      - name: Generate patch of dev changes
+        id: patch
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before }}
+          HEAD_FALLBACK: ${{ github.sha }}
+          INPUT_COMMIT_SHA: ${{ inputs.commit_sha }}
+          INPUT_BASE_REF: ${{ inputs.base_ref }}
+        run: |
+          set -euo pipefail
+
+          EMPTY_TREE="$(git -C dev hash-object -t tree /dev/null)"
+          ZERO_SHA="0000000000000000000000000000000000000000"
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_COMMIT_SHA" ]; then
+            HEAD_SHA="$(git -C dev rev-parse "${INPUT_COMMIT_SHA}^{commit}")"
+          else
+            HEAD_SHA="$(git -C dev rev-parse "${HEAD_FALLBACK}^{commit}")"
+          fi
+          SHORT_SHA="$(git -C dev rev-parse --short "$HEAD_SHA")"
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_BASE_REF" ]; then
+            BASE_SHA="$(git -C dev rev-parse "${INPUT_BASE_REF}^{commit}")"
+          elif [ "$EVENT_NAME" = "push" ] \
+            && [ -n "$BEFORE_SHA" ] \
+            && [ "$BEFORE_SHA" != "$ZERO_SHA" ] \
+            && git -C dev cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+            BASE_SHA="$BEFORE_SHA"
+          elif git -C dev rev-parse --verify "${HEAD_SHA}~1" >/dev/null 2>&1; then
+            BASE_SHA="$(git -C dev rev-parse "${HEAD_SHA}~1")"
+          else
+            BASE_SHA="$EMPTY_TREE"
+          fi
+
+          PATCH_FILE="${RUNNER_TEMP}/promote-changes.patch"
+          git -C dev diff \
+            --binary \
+            --full-index \
+            --find-renames \
+            "$BASE_SHA" \
+            "$HEAD_SHA" \
+            -- . ':!.github/workflows' > "$PATCH_FILE"
+
+          echo "Diff range: ${BASE_SHA}..${HEAD_SHA}"
+          if [ ! -s "$PATCH_FILE" ]; then
+            echo "has_changes=false" >> "$GITHUB_OUTPUT"
+            echo "No file changes to open a PR for (excluding .github/workflows)."
+          else
+            echo "has_changes=true" >> "$GITHUB_OUTPUT"
+            echo "head_sha=${HEAD_SHA}" >> "$GITHUB_OUTPUT"
+            echo "base_sha=${BASE_SHA}" >> "$GITHUB_OUTPUT"
+            echo "pr_branch=promote/${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+            echo "patch_file=${PATCH_FILE}" >> "$GITHUB_OUTPUT"
+            echo "Changed files:"
+            git -C dev diff --name-status --find-renames "$BASE_SHA" "$HEAD_SHA" -- . ':!.github/workflows'
+          fi
+
+      - name: Apply patch on a new branch off prod main and push
+        if: steps.patch.outputs.has_changes == 'true'
+        id: branch
+        env:
+          PR_BRANCH: ${{ steps.patch.outputs.pr_branch }}
+          PATCH_FILE: ${{ steps.patch.outputs.patch_file }}
+          HEAD_SHA: ${{ steps.patch.outputs.head_sha }}
+          PROD_REPO_TOKEN: ${{ secrets.PROD_REPO_TOKEN }}
+          DEV_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+
+          PROD_OWNER="${PROD_REPO%%/*}"
+
+          LIST_RESPONSE="$(curl -sS -w "\n%{http_code}" -G \
+            -H "Authorization: Bearer ${PROD_REPO_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            --data-urlencode "state=open" \
+            --data-urlencode "head=${PROD_OWNER}:${PR_BRANCH}" \
+            --data-urlencode "base=${PROD_BASE_BRANCH}" \
+            "https://api.github.com/repos/${PROD_REPO}/pulls")"
+
+          LIST_CODE="$(echo "$LIST_RESPONSE" | tail -n1)"
+          LIST_BODY="$(echo "$LIST_RESPONSE" | sed '$d')"
+
+          if [ "$LIST_CODE" -ne 200 ]; then
+            echo "GitHub API response (${LIST_CODE}):"
+            echo "$LIST_BODY"
+            if [ "$LIST_CODE" -eq 403 ]; then
+              echo "::error::Permission denied reading PRs. Ensure PROD_REPO_TOKEN has 'Pull requests: Read and write' permission on ${PROD_REPO}."
+            else
+              echo "::error::Failed to check existing pull requests (HTTP ${LIST_CODE})."
+            fi
+            exit 1
+          fi
+
+          EXISTING_PR="$(echo "$LIST_BODY" | jq -r '.[0].html_url // empty')"
+
+          if [ -n "$EXISTING_PR" ]; then
+            echo "An open PR already exists for ${PR_BRANCH}: ${EXISTING_PR}"
+            echo "existing_pr=${EXISTING_PR}" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if git -C prod ls-remote --exit-code --heads origin "refs/heads/${PR_BRANCH}" >/dev/null 2>&1; then
+            echo "::error::Branch ${PR_BRANCH} already exists in ${PROD_REPO} with no open PR. Delete it or re-run after reviewing it."
+            exit 1
+          fi
+
+          git -C prod checkout -B "$PR_BRANCH" "origin/${PROD_BASE_BRANCH}"
+
+          if ! git -C prod apply --check --whitespace=nowarn "$PATCH_FILE"; then
+            echo "::error::Patch does not apply cleanly to ${PROD_REPO}@${PROD_BASE_BRANCH}. Because dev and prod histories differ, resolve the conflict manually."
+            exit 1
+          fi
+
+          git -C prod apply --index --whitespace=nowarn "$PATCH_FILE"
+
+          if git -C prod diff --cached --quiet; then
+            echo "No staged changes after applying patch."
+            exit 0
+          fi
+
+          AUTHOR_NAME="$(git -C dev log -1 --pretty=%an "$HEAD_SHA")"
+          AUTHOR_EMAIL="$(git -C dev log -1 --pretty=%ae "$HEAD_SHA")"
+          COMMIT_MSG="$(git -C dev log -1 --pretty=%B "$HEAD_SHA")"
+
+          if [ -z "$AUTHOR_NAME" ]; then AUTHOR_NAME="github-actions[bot]"; fi
+          if [ -z "$AUTHOR_EMAIL" ]; then AUTHOR_EMAIL="41898282+github-actions[bot]@users.noreply.github.com"; fi
+
+          git -C prod config user.name "github-actions[bot]"
+          git -C prod config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git -C prod commit \
+            --author="${AUTHOR_NAME} <${AUTHOR_EMAIL}>" \
+            -m "$COMMIT_MSG" \
+            -m "Promoted changes from ${DEV_REPO}@${HEAD_SHA}"
+
+          git -C prod push origin "HEAD:refs/heads/${PR_BRANCH}"
+          echo "branch_pushed=true" >> "$GITHUB_OUTPUT"
+          echo "Pushed branch ${PR_BRANCH} to ${PROD_REPO}."
+
+      - name: Open Pull Request to prod main
+        if: steps.patch.outputs.has_changes == 'true' && steps.branch.outputs.branch_pushed == 'true'
+        env:
+          PROD_REPO_TOKEN: ${{ secrets.PROD_REPO_TOKEN }}
+          PR_BRANCH: ${{ steps.patch.outputs.pr_branch }}
+          HEAD_SHA: ${{ steps.patch.outputs.head_sha }}
+          BASE_SHA: ${{ steps.patch.outputs.base_sha }}
+          INPUT_PR_TITLE: ${{ inputs.pr_title }}
+          DEV_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+
+          DEFAULT_TITLE="$(git -C dev log -1 --pretty=%s "$HEAD_SHA")"
+          PR_TITLE="${INPUT_PR_TITLE:-$DEFAULT_TITLE}"
+          CHANGED_FILES="$(git -C dev diff --name-status --find-renames "$BASE_SHA" "$HEAD_SHA" -- . ':!.github/workflows')"
+
+          PR_BODY="$(printf "Promotes **only** the changes from \`%s\` (\`%s..%s\`) into \`%s\`.\n\n### Changed files\n\`\`\`\n%s\n\`\`\`\n\nNo other commits from staging/development branches are included." \
+            "$DEV_REPO" "$BASE_SHA" "$HEAD_SHA" "$PROD_BASE_BRANCH" "$CHANGED_FILES")"
+
+          PAYLOAD="$(jq -n \
+            --arg title "$PR_TITLE" \
+            --arg head "$PR_BRANCH" \
+            --arg base "$PROD_BASE_BRANCH" \
+            --arg body "$PR_BODY" \
+            '{title: $title, head: $head, base: $base, body: $body}')"
+
+          HTTP_RESPONSE="$(curl -sS -w "\n%{http_code}" \
+            -X POST \
+            -H "Authorization: Bearer ${PROD_REPO_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/${PROD_REPO}/pulls" \
+            -d "$PAYLOAD")"
+
+          HTTP_CODE="$(echo "$HTTP_RESPONSE" | tail -n1)"
+          RESPONSE_BODY="$(echo "$HTTP_RESPONSE" | sed '$d')"
+
+          if [ "$HTTP_CODE" -ne 201 ]; then
+            echo "GitHub API response (${HTTP_CODE}):"
+            echo "$RESPONSE_BODY"
+            if [ "$HTTP_CODE" -eq 403 ]; then
+              echo "::error::Permission denied creating PR. Ensure PROD_REPO_TOKEN has 'Pull requests: Read and write' permission on ${PROD_REPO}."
+            else
+              echo "::error::Failed to create pull request (HTTP ${HTTP_CODE})."
+            fi
+            exit 1
+          fi
+
+          PR_URL="$(echo "$RESPONSE_BODY" | jq -r '.html_url')"
+          echo "Created PR: ${PR_URL}"
+          echo "### Pull Request Created" >> "$GITHUB_STEP_SUMMARY"
+          echo "- ${PR_URL}" >> "$GITHUB_STEP_SUMMARY"

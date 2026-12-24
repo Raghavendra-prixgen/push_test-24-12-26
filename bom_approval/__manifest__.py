@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 {
-    'name': "Bom Approval - 18.0.0.0.mamama",
+    'name': "Bom Approval - 18.0.0.0.qwqwqw",
     'summary': """ """,
     'description': """""",
     'module_type':'official',

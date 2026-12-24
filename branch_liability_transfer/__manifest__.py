@@ -15,7 +15,7 @@
     'category': 'Uncategorized',
     'App origin': 'base',
 
-    'version': '18.0.0.2',
+    'version': '18.0.0.2121',
     'license': 'LGPL-3',
    
     'depends': ['base','account','account_base'],

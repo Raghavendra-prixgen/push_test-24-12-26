@@ -1,6 +1,6 @@
 {
     'name': 'Base Uninstall Restriction',
-    'version': '18.0.0.1',
+    'version': '18.0.0.11211221',
     'summary': 'Allows administrators to prevent specific modules from being uninstalled.',
     'description': """
         This module provides a configuration screen where administrators can
@@ -8,7 +8,7 @@
         prevent accidental removal of critical or core custom modules.
     """,
     'author': 'Prixgen Tech Solutions Pvt. Ltd.',
-    'website': 'https://www.prixgen.com',
+    'website': 'https://www.prixgen.com',   
     'company': 'Prixgen Tech Solutions Pvt. Ltd.',
     'category': 'Technical Settings',     
     'depends': ['base','mail'],

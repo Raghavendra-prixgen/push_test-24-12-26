@@ -8,7 +8,7 @@
     'website': 'https://www.prixgen.com',
     'company': 'Prixgen Tech Solutions Pvt. Ltd.',        
     'category': 'Manufacturing',
-    'version': '18.0.0.1',
+    'version': '18.0.0.11212',
     'license': 'LGPL-3',
     'depends': ['mrp'],
 

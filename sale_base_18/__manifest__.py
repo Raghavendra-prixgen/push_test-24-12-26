@@ -13,7 +13,7 @@
     'website': "https://www.prixgen.com",
     'company': "Prixgen Tech Solutions Pvt. Ltd.",
     'category': 'Sale',
-    'version': '18.0.2.7',
+    'version': '18.0.2.7777',
     'license': 'LGPL-3',
     'App origin':"Base",
     'depends': ['base','mail','product','sale_management','sale','crm','stock','account'],

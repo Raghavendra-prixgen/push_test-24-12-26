@@ -1,0 +1,103 @@
+<odoo> 
+
+  <record id="view_is_intra_branch_account_form" model="ir.ui.view">
+    <field name="name">account.account.form.inherit</field>
+    <field name="inherit_id" ref="account.view_account_form"/>
+    <field name="model">account.account</field>
+    <field name="arch" type="xml">
+        <xpath expr="//page[@name='accounting']//field[@name='company_ids']" position="before">
+          <field name="y_is_intra_branch_account"/>
+        </xpath>
+    </field>
+  </record>
+
+  <record id="res_config_settings_view_branch_liability_transfer" model="ir.ui.view">
+    <field name="name">res.config.settings.view.form.branch.liablity</field>
+    <field name="model">res.config.settings</field>
+    <field name="inherit_id" ref="account.res_config_settings_view_form"/>
+    <field name="arch" type="xml">
+      <xpath expr="//setting[@id='post_bank_transactions_and_payments_setting']/div" position="after">
+        <div class="row mt8">
+            <label for="y_branch_transfer_account_id" class="col-lg-5 o_light_label"/>
+            <field name="y_branch_transfer_account_id"/>
+        </div>
+      </xpath>       
+    </field>
+  </record>
+
+  <record model="ir.ui.view" id="branch_liability_transfer_form_view">
+    <field name="name">barnch.liability.transfer.form.view</field>
+    <field name="model">barnch.liability.transfer</field>
+    <field name="arch" type="xml">
+      <form>
+        <header>
+          <button name="action_post" string="Confirm" type="object" class="oe_highlight" invisible="y_state != 'draft'" data-hotkey="q"/>
+          <button name="action_cancel" string="Cancel" type="object" invisible="not id or y_state != 'draft'" data-hotkey="x"/>
+          <field name="y_state" widget="statusbar" statusbar_visible="draft,posted"/>
+        </header>
+        <sheet>
+          <div class="oe_button_box" name="button_box">
+            <button name="button_open_journal_entry" type="object" class="oe_stat_button" icon="fa-bars" invisible="not y_account_move_id">
+                <div class="o_stat_info">
+                    <span class="o_stat_text">Journal Entry</span>
+                </div>
+            </button>
+          </div>
+          <div class="oe_title">
+              <h1 invisible="y_state != 'draft'"><span>Draft</span></h1>
+              <h1 invisible="y_state == 'draft'"><field name="y_name" readonly="1"/></h1>
+          </div>
+          <group>
+            <group>
+              <field name="y_journal_id" options="{'no_create': True, 'no_create_edit':True}" required="1" domain="[('type','=','general'),('id','!=',y_destination_journal_id)]" readonly="y_state != 'draft'"/>
+              <field name="y_from_branch_account_id" options="{'no_create': True, 'no_create_edit':True}" required="1" readonly="y_state != 'draft'" domain="[('y_is_intra_branch_account','=',True),('id','!=',y_to_branch_account_id)]"/>
+              <field name="y_payment_type" widget="radio" options="{'horizontal': True}" required="1" readonly="y_state != 'draft'"/>
+              <field name="y_date" required="1" readonly="y_state != 'draft'"/>
+              <field name="y_company_id" options="{'no_create': True, 'no_create_edit':True}" required="1" readonly="1" force_save="1"/>
+            </group>
+            <group>
+              <field name="y_destination_journal_id" options="{'no_create': True, 'no_create_edit':True}" required="1" domain="[('type','=','general'),('id','!=',y_journal_id)]" readonly="y_state != 'draft'"/>
+              <field name="y_to_branch_account_id" options="{'no_create': True, 'no_create_edit':True}" required="1" readonly="y_state != 'draft'" domain="[('y_is_intra_branch_account','=',True),('id','!=',y_from_branch_account_id)]"/>
+              <label for="y_amount"/>
+              <div name="y_amount_div" class="o_row">
+                  <field name="y_amount" readonly="y_state != 'draft'"/>
+                  <field name="y_currency_id" options="{'no_create': True, 'no_open': True}" required="1" readonly="1" force_save="1"/>
+              </div>
+              <field name="y_ref" readonly="y_state != 'draft'"/>
+              <field name="analytic_distribution" widget="analytic_distribution" string="Analytic Account" readonly="y_state != 'draft'"/>
+              <field name="y_account_move_id" string="Journal Entry" invisible="1"/>
+            </group>
+            <group>
+              
+            </group>
+          </group>
+        </sheet>
+        <chatter/>
+      </form>
+    </field>
+  </record>
+
+  <record model="ir.ui.view" id="branch_liability_transfer_list_view">
+    <field name="name">barnch.liability.transfer.list.view</field>
+    <field name="model">barnch.liability.transfer</field>
+    <field name="arch" type="xml">
+      <list decoration-info="y_state == 'draft'" decoration-muted="y_state == 'cancel'">
+        <field name='y_date'/>
+        <field name='y_name'/>
+        <field name='y_journal_id'/>
+        <field name="y_currency_id"/>
+        <field name='y_amount'/>
+        <field name='y_state' widget="badge" decoration-info="y_state == 'draft'" decoration-success="y_state == 'posted'"/>
+      </list>
+    </field>
+  </record>
+
+  <record model="ir.actions.act_window" id="branch_liability_transfer_action_window">
+    <field name="name">Inter Branch Transfer</field>
+    <field name="res_model">barnch.liability.transfer</field>
+    <field name="view_mode">list,form</field>
+  </record>
+
+  <menuitem id="branch_liability_receive_menu" name="Inter Branch Transfer" parent="account.menu_finance_entries" action="branch_liability_transfer_action_window" sequence="15"/>
+
+</odoo>

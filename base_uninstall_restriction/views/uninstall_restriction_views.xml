@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- list View for the Restriction List -->
+    <record id="view_uninstall_restriction_list" model="ir.ui.view">
+        <field name="name">uninstall.restriction.list</field>
+        <field name="model">uninstall.restriction</field>
+        <field name="arch" type="xml">
+            <!-- Because we used delegate=True, we can use fields from ir.module.module directly -->
+            <list string="Uninstall Restrictions">
+                <field name="name" string="Technical Name"/>
+                <field name="shortdesc" string="Module Name"/>
+                <field name="state"/>
+                <field name="author"/>
+            </list>
+        </field>
+    </record>
+
+    <!-- Form View to Add a Restriction -->
+    <record id="view_uninstall_restriction_form" model="ir.ui.view">
+        <field name="name">uninstall.restriction.form</field>
+        <field name="model">uninstall.restriction</field>
+        <field name="arch" type="xml">
+            <form string="Uninstall Restriction">
+                <sheet>
+                    <group>
+                        <group>
+                        <!-- Add a domain to only show modules that are already installed -->
+                            <field name="module_id" domain="[('state', 'in', ['installed', 'to upgrade'])]" options="{'no_create': True, 'no_create_edit':True, 'no_open': True}"/>
+                            <field name="name" string="Technical Name" readonly="1"/>
+                            <field name="shortdesc" string="Module Name" readonly="1"/>
+                        </group>
+                        <group>
+                            <field name="state" readonly="1"/>
+                            <field name="author" readonly="1"/>
+                        </group>
+                    </group>
+                </sheet>
+                <chatter/>
+            </form>
+        </field>
+    </record>
+
+    <!-- Action to open the configuration menu -->
+    <record id="action_uninstall_restriction" model="ir.actions.act_window">
+        <field name="name">Uninstall Restrictions</field>
+        <field name="res_model">uninstall.restriction</field>
+        <field name="view_mode">list,form</field>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_smiling_face">
+                Add a module to protect it from uninstallation.
+            </p>
+            <p>
+                Modules added here cannot be uninstalled from the Apps menu until they are removed from this list. This is useful for protecting critical system or custom modules.
+            </p>
+        </field>
+    </record>
+
+    <!-- Menu Item -->
+    <menuitem
+        id="menu_uninstall_restriction"
+        name="Uninstall Restrictions"
+        parent="base.menu_security"
+        action="action_uninstall_restriction"
+        sequence="100"/>
+
+</odoo>

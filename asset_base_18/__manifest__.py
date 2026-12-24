@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 {
-    'name': 'Asset Base -- 18.0.0.5',
+    'name': 'Asset Base -- 18.0.0.56567',
     'version': '18.0.0.1',
     'summary': 'Asset Management',
     'license':'AGPL-3',

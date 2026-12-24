@@ -1,0 +1,198 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+        
+        <menuitem
+            id= "asset_managment_main_submenu"
+            parent= "account.menu_finance_configuration"
+            sequence= "1"
+            name= "Asset Management"
+            /> 
+            
+        <menuitem
+            id= "asset_managment_main_submenu1"
+            parent= "asset_base_18.asset_managment_main_submenu"
+            
+            name = "Asset Location"
+            />
+            
+        <menuitem
+        	id= "asset_managment_main_submenu3"
+        	parent= "asset_base_18.asset_managment_main_submenu"
+        	name= "Asset Category"
+        	/>  
+
+
+<!-- Asset Group View -->
+
+    <record id="asset_group_management_list" model="ir.ui.view">
+            <field name="name">account.asset.group.list</field>
+            <field name="model">account.asset.group</field>
+            <field name="arch" type="xml">
+                <list editable="bottom" string="Asset Group">
+                    <field name="name"/>
+                    <field name="y_asset_group_seq"/>
+                </list>
+            </field>
+        </record>
+        
+        <record id="asset_management_asset_group_search" model="ir.ui.view">
+            <field name="name">account.asset.group.search</field>
+            <field name="model">account.asset.group</field>
+            <field name="arch" type="xml">
+                <search string="Asset Group">
+                    <field name="name"/>
+                    
+                </search>
+            </field>
+        </record>   
+  
+  
+<!-- Asset Location View -->
+       
+        <record id="bt_asset_management_asset_location_list" model="ir.ui.view">
+            <field name="name">bt.asset.location.list</field>
+            <field name="model">bt.asset.location</field>
+            <field name="arch" type="xml">
+                <list string="Asset Location">
+                	<field name="y_name"/>
+                </list>
+            </field>
+        </record>
+        
+        <record id="bt_asset_management_asset_location_search" model="ir.ui.view">
+            <field name="name">bt.asset.location.search</field>
+            <field name="model">bt.asset.location</field>
+            <field name="arch" type="xml">
+                <search string="Asset Location">
+                	<field name="y_name"/>
+                	<field name="y_new_asset_ids"/>
+                    
+                </search>
+            </field>
+        </record>
+        
+        <record id="bt_asset_management_asset_location_form" model="ir.ui.view">
+            <field name="name">bt.asset.location.form</field>
+            <field name="model">bt.asset.location</field>
+            <field name="arch" type="xml">
+                <form string="Asset Location">
+                	<sheet>
+				    	<div class="oe_title">
+                        	<div class="oe_edit_only">
+                            	<label for="y_name" string="Location Name"/>
+                            </div>
+                            <h1>
+                            	<field name="y_name" required='1'/>
+                            </h1>
+                        </div>
+                        <group>
+                    		<field name="y_default"/>
+                       		<field name="y_default_scrap"/>
+                        </group>
+                        <group>
+                        	<notebook>
+                        		<page string="Assets">
+                        			<field name="y_new_asset_ids" nolabel="1" colspan="4" >
+                        				<list editable="bottom" readonly="1">
+                                            <field name="y_state" invisible="1" />
+                        					<field name="name"/>
+                							<field name="y_asset_code"/>	
+                        				</list>
+                        				<form string="Asset Details">
+                        					<sheet>
+                        						<group>
+                                                    <field name="y_state" invisible="1" />
+                        							<field name="name"/>
+                									<field name="y_asset_code"/>
+                        						</group>
+                        					</sheet>	
+                        				</form>
+                        			</field>
+                        		</page>
+
+                                
+                        	</notebook>
+                        </group>	
+                	</sheet>
+                    <chatter/>
+
+                    
+                </form>
+            </field>
+        </record>
+
+
+         
+        <record id="bt_asset_management_asset_account_form" model="ir.ui.view">
+            <field name="name">bt.asset.account.form</field>
+            <field name="model">account.asset</field>
+            <field name="inherit_id" ref="account_asset.view_account_asset_form"/>
+            <field name="arch" type="xml">
+               
+                <field name="name" position="after">
+                    <group>
+                        <field name="y_asset_code" readonly="1" style="font-size:14px" />
+                    </group>
+
+                </field>
+                <field name="model_id" position="after">
+                   
+                    <field name="y_current_loc_id" options="{'no_create': True, 'no_create_edit':True, 'no_open': True}"/>
+                </field>
+            </field>
+        </record>
+
+        
+
+       
+	            
+	    <record id="action_bt_asset_location" model="ir.actions.act_window">
+            <field name="name">Asset Location</field>
+            <field name="type">ir.actions.act_window</field>
+            <field name="res_model">bt.asset.location</field>
+            <field name="view_mode">list,form</field>
+            <field name="search_view_id" ref="bt_asset_management_asset_location_search"/>
+            <field name="help" type="html">
+                <p class="oe_view_nocontent_create">
+                    Create Asset Location for the Company
+                </p>
+            </field>
+        </record>
+        
+	   <menuitem action="action_bt_asset_location" name="Asset Location"
+	            id="menu_action_bt_asset_location" parent="asset_managment_main_submenu"
+	            sequence="13"/> 
+	            
+	   <record id="action_asset_group" model="ir.actions.act_window">
+	            <field name="name">Asset Group</field>
+	            <field name="type">ir.actions.act_window</field>
+	            <field name="res_model">account.asset.group</field>
+	            <field name="view_mode">list</field>
+                <field name="view_id" ref="asset_group_management_list"/>
+	            
+	        </record>
+           
+      <menuitem action="action_asset_group" name="Asset Groups"
+	            id="menu_action_asset_group" parent="asset_base_18.asset_managment_main_submenu"
+	            sequence="14" groups="account.group_account_manager"/> 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+	            
+</odoo>
+	

@@ -1,0 +1,9 @@
+id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
+access_bt_asset_move,bt.asset.move,model_bt_asset_move,asset_base_18.group_asset_management_user,1,1,1,0
+access_bt_asset_location,bt.asset.location,model_bt_asset_location,asset_base_18.group_asset_management_user,1,1,1,0
+
+access_insurance_type,insurance.type,model_insurance_type,,1,1,1,0
+
+
+
+

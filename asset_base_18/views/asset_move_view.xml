@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <data>
+    	
+        <record id="bt_asset_management_asset_move_list" model="ir.ui.view">
+            <field name="name">bt.asset.move.list</field>
+            <field name="model">bt.asset.move</field>
+            <field name="arch" type="xml">
+                <list string="Asset Move">
+                	<field name="y_name"/>
+                	<field name="y_from_loc_id"/>
+                	<field name="y_asset_id"/>
+                	<field name="y_to_loc_id"/>
+                	<field name="y_state"/>
+                </list>
+            </field>
+        </record>
+        
+        <record id="bt_asset_management_asset_move_search" model="ir.ui.view">
+            <field name="name">bt.asset.move.search</field>
+            <field name="model">bt.asset.move</field>
+            <field name="arch" type="xml">
+                <search string="Asset Move">
+                	<field name="y_name"/>
+                	<field name="y_from_loc_id"/>
+                	<field name="y_asset_id"/>
+                	<field name="y_to_loc_id"/>
+                </search>
+            </field>
+        </record>
+        
+        <record id="bt_asset_management_asset_move_form" model="ir.ui.view">
+            <field name="name">bt.asset.move.form</field>
+            <field name="model">bt.asset.move</field>
+            <field name="arch" type="xml">
+                <form string="Asset Move">
+                	<header>
+                		<button name="action_move" invisible="y_state != 'draft'" type="object" string="Move" class="oe_highlight"/>
+                		<field name="y_state" widget="statusbar"  statusbar_visible="draft,done"/>
+                	</header>
+                	<sheet>
+                		<div class="oe_title">
+                           <h1>
+                           	<field name="y_name" readonly="1"/>
+                           </h1>
+                        </div>
+				    	<group>  
+				    		<field name="y_from_loc_id" readonly="y_state == 'done'"  required='1'/>
+				    		<field name="y_asset_id" required="1"  readonly="y_state == 'done'" />
+				    	</group>
+				    	<group>
+				    		<field name="y_to_loc_id" readonly="y_state == 'done'"  required='1'/>
+				    	</group>
+                	</sheet>
+                    <chatter/>
+
+                   
+                </form>
+            </field>
+        </record>
+        
+        <record id="action_bt_asset_move" model="ir.actions.act_window">
+	            <field name="name">Asset Move</field>
+	            <field name="type">ir.actions.act_window</field>
+	            <field name="res_model">bt.asset.move</field>
+	            <!-- <field name="view_type">form</field> -->
+	            <field name="view_mode">list,form</field>
+	            <field name="search_view_id" ref="bt_asset_management_asset_move_search"/>
+	            <field name="help" type="html">
+	                <p class="oe_view_nocontent_create">
+	                    Create Asset Move for the Company
+	                </p>
+	            </field>
+	        </record>
+
+        <menuitem parent="account.account_reports_management_menu" name="Asset Move" id="menu_action_bt_asset_move" action="action_bt_asset_move" sequence="102" groups="account.group_account_manager"/>
+        
+	    
+    </data>
+</odoo>    
